@@ -115,6 +115,19 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
     );
   }, [payments]);
 
+  // Every customer who already has a payment on a given date (date -> Set of
+  // customer ids). The Add Payment form uses it to gray out anyone already
+  // paid on the SELECTED date, not just today.
+  const paidByDate = useMemo(() => {
+    const map = new Map();
+    for (const p of payments) {
+      let set = map.get(p.payment_date);
+      if (!set) map.set(p.payment_date, (set = new Set()));
+      set.add(p.credit_id);
+    }
+    return map;
+  }, [payments]);
+
   // Confetti + payoff celebration state
   const [showConfetti, setShowConfetti] = useState(false);
 
@@ -231,6 +244,11 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
   // Actually perform the payment submission (shared by the normal path
   // and the "add anyway" duplicate-confirmation path).
   const submitPayment = async (creditId, amount, paymentDate) => {
+    // Last line of defence against a duplicate on the same date.
+    if (paidByDate.get(paymentDate)?.has(creditId)) {
+      setAlert({ type: 'error', message: 'This customer already has a payment on that date. Change the date first.' });
+      return false;
+    }
     try {
       const customer = customers.find((c) => c.id === creditId);
       const amt = Number(amount);
@@ -389,7 +407,7 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
         <Alert type={alert.type} message={alert.message} onClose={() => setAlert(null)} />
       )}
 
-      <AddPaymentForm customers={customers} paidTodayIds={paidTodayIds} onSubmit={submitPayment} />
+      <AddPaymentForm customers={customers} paidByDate={paidByDate} onSubmit={submitPayment} />
 
       {/* Search */}
       <div className={styles.searchCard}>

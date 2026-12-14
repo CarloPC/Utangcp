@@ -7,17 +7,19 @@ import styles from './PassbookChat.module.css';
  * Customer-side chat screen, opened from the 💬 button in the passbook.
  * Renders above the passbook as its own full-screen "tab".
  */
-export default function PassbookChat({ passbook, onClose }) {
+export default function PassbookChat({ passbook, shareId, groupId, onClose }) {
   const fullName = `${passbook.firstname} ${passbook.lastname}`.trim();
 
-  // Used to create the conversation the first time the customer writes
+  // Used to create the conversation the first time the customer writes.
+  // shareId / groupId prove the chat belongs to a real link (checked by the Firestore rules).
   const meta = useMemo(
     () => ({
       ownerId: passbook.ownerId,
       customerName: fullName.slice(0, 120),
       productName: (passbook.product_name || '').slice(0, 120),
+      ...(shareId ? { shareId } : groupId ? { groupId } : {}),
     }),
-    [passbook.ownerId, passbook.product_name, fullName]
+    [passbook.ownerId, passbook.product_name, fullName, shareId, groupId]
   );
 
   useEffect(() => {

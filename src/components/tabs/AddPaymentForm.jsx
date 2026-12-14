@@ -7,7 +7,7 @@ const labelFor = (c) =>
   `${c.firstname} ${c.lastname}${c.product_name ? ` (${c.product_name})` : ''}`;
 
 // Has its own state, so typing here never re-renders the history tables.
-export default function AddPaymentForm({ customers, paidTodayIds, onSubmit }) {
+export default function AddPaymentForm({ customers, paidByDate, onSubmit }) {
   const [creditId, setCreditId] = useState('');
   const [query, setQuery] = useState('');
   const [amount, setAmount] = useState('');
@@ -39,8 +39,10 @@ export default function AddPaymentForm({ customers, paidTodayIds, onSubmit }) {
     }
     return out;
   }, [open, options, q]);
-  const isToday = date === today();
-  const blocked = isToday && paidTodayIds.has(creditId);
+  // Customers who already have a payment on the selected date.
+  const paidOnDate = paidByDate.get(date);
+  const isPaid = (id) => !!paidOnDate && paidOnDate.has(id);
+  const blocked = isPaid(creditId);
 
   const pick = (o) => {
     setCreditId(o.id);
@@ -82,7 +84,7 @@ export default function AddPaymentForm({ customers, paidTodayIds, onSubmit }) {
               onKeyDown={(e) => {
                 if (e.key !== 'Enter' || !open) return;
                 e.preventDefault();
-                const first = matches.find((o) => !(isToday && paidTodayIds.has(o.id)));
+                const first = matches.find((o) => !isPaid(o.id));
                 if (first) pick(first);
               }}
               onChange={(e) => {
@@ -94,12 +96,12 @@ export default function AddPaymentForm({ customers, paidTodayIds, onSubmit }) {
             {open && (
               <ul className={styles.results} onMouseDown={(e) => e.preventDefault()}>
                 {matches.slice(0, MAX_RESULTS).map((o) => {
-                  const paid = isToday && paidTodayIds.has(o.id);
+                  const paid = isPaid(o.id);
                   return (
                     <li key={o.id}>
                       <button type="button" disabled={paid} onClick={() => pick(o)}>
                         {o.label}
-                        {paid ? ' ✓ Paid this session' : ''}
+                        {paid ? ' ✓ Already paid on this date' : ''}
                       </button>
                     </li>
                   );
@@ -112,7 +114,7 @@ export default function AddPaymentForm({ customers, paidTodayIds, onSubmit }) {
             )}
             {blocked && (
               <p className={styles.duplicateWarning}>
-                ✓ Already paid today. Pick a different date to add another payment.
+                ✓ Already paid on this date. Change the date first to add another payment.
               </p>
             )}
           </div>

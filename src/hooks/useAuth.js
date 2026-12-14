@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signOut,
 } from 'firebase/auth';
@@ -25,9 +24,6 @@ export function useAuth() {
   const login = (email, password) =>
     signInWithEmailAndPassword(auth, email, password);
 
-  const signup = (email, password) =>
-    createUserWithEmailAndPassword(auth, email, password);
-
   // Sends a password reset email via Firebase. The user clicks the link,
   // lands on Firebase's hosted reset page, sets a new password, then gets
   // a "Continue" button back to RESET_CONTINUE_URL (our login page).
@@ -39,5 +35,5 @@ export function useAuth() {
 
   const logout = () => signOut(auth);
 
-  return { user, login, signup, logout, resetPassword };
+  return { user, login, logout, resetPassword };
 }

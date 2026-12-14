@@ -285,7 +285,7 @@ export default function CustomerPassbookModal({
         </footer>
       </div>
 
-      {chatOpen && <PassbookChat passbook={passbook} onClose={() => setChatOpen(false)} />}
+      {chatOpen && <PassbookChat passbook={passbook} shareId={shareId} groupId={groupId} onClose={() => setChatOpen(false)} />}
     </div>
   );
 }
