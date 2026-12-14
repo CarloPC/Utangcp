@@ -13,3 +13,11 @@ export const formatDate = (dateStr) => {
 };
 
 export const today = () => new Date().toISOString().split('T')[0];
+
+// The day before today(), as YYYY-MM-DD. Built from today() so both use the
+// same date convention that payments are saved with.
+export const yesterday = () => {
+  const d = new Date(today() + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().split('T')[0];
+};

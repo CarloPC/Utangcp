@@ -1,8 +1,9 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useDeferredValue } from 'react';
 import Alert from '../shared/Alert';
 import ConfirmModal from '../shared/ConfirmModal';
 import ConfettiBurst from '../shared/ConfettiBurst';
-import { formatCurrency, formatDate, today } from '../../utils/format';
+import AddPaymentForm from './AddPaymentForm';
+import { formatCurrency, formatDate, today, yesterday } from '../../utils/format';
 import styles from './PaymentHistory.module.css';
 
 // ── Edit Payment Modal ──
@@ -83,17 +84,23 @@ function matchesSearchText(p, customer, rawQuery) {
   return false;
 }
 
+// Rows drawn per table before "Show more". Totals still count every payment.
+const PAGE_SIZE = 50;
+
 // ── Main Component ──
 export default function PaymentHistory({ customers, payments, onAdd, onUpdate, onDelete }) {
-  const [form, setForm] = useState({ credit_id: '', amount: '', payment_date: today() });
-  const [customerSearch, setCustomerSearch] = useState('');
   const [searchName, setSearchName] = useState('');
   const [searchDate, setSearchDate] = useState('');
+  // The input updates instantly; the heavier history filtering follows just after.
+  const historyQuery = useDeferredValue(searchName);
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  useEffect(() => setLimit(PAGE_SIZE), [searchName, searchDate]);
+  // Look customers up by id instead of scanning the whole list for every payment.
+  const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
   const [alert, setAlert] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
-  const [addLoading, setAddLoading] = useState(false);
 
   // Customers who already have a payment dated today — derived directly
   // from the live (realtime) payments list rather than a hand-maintained
@@ -111,41 +118,46 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
   // Confetti + payoff celebration state
   const [showConfetti, setShowConfetti] = useState(false);
 
-  // Outstanding customers (for the add form dropdown)
-  const outstandingCustomers = useMemo(
-    () => customers.filter((c) => c.remaining_balance > 0),
-    [customers]
-  );
-
-  const filteredDropdown = useMemo(() => {
-    const q = customerSearch.toLowerCase();
-    return outstandingCustomers.filter(
-      (c) =>
-        !q ||
-        (c.firstname + ' ' + c.lastname + ' ' + (c.product_name || '')).toLowerCase().includes(q)
-    );
-  }, [outstandingCustomers, customerSearch]);
-
-  // Whether the Add Payment form's date is currently set to today — the
-  // "already paid" dropdown restriction only applies in that case.
-  const isAddingForToday = form.payment_date === today();
-
-  // Build enriched payments (join customer info)
-  const enriched = useMemo(() => {
-    return payments.map((p) => {
-      const c = customers.find((c) => c.id === p.credit_id);
-      return { ...p, customer: c };
-    });
-  }, [payments, customers]);
-
+  // Default view (nothing typed, no date picked): only today's and yesterday's
+  // payments. Only those few rows are joined with customers, so the heavy
+  // work over the full history is skipped until you actually search.
+  const isDefaultView = !historyQuery.trim() && !searchDate;
   // Filter payments
-  const filtered = useMemo(() => {
-    const result = enriched.filter((p) => {
-      if (!p.customer) return false;
-      const nameMatch = matchesSearchText(p, p.customer, searchName);
-      const dateMatch = !searchDate || p.payment_date === searchDate;
-      return nameMatch && dateMatch;
-    });
+  const { filtered, defaultNote } = useMemo(() => {
+    if (isDefaultView) {
+      const t = today();
+      const y = yesterday();
+      // `payments` is sorted newest-first, so stop as soon as we pass yesterday.
+      let recent = [];
+      let note = '';
+      let latestPast = null;
+      for (const p of payments) {
+        if (p.payment_date > t) continue; // ignore future-dated entries
+        if (latestPast === null) latestPast = p.payment_date;
+        if (p.payment_date < y) break;
+        recent.push(p);
+      }
+      // Nothing today/yesterday? Fall back to the most recent day with payments.
+      if (recent.length === 0 && latestPast) {
+        recent = payments.filter((p) => p.payment_date === latestPast);
+        note = `No payments today or yesterday. Showing ${formatDate(latestPast)} only. Search to see other dates.`;
+      } else {
+        note = 'Showing today and yesterday only. Search to see other dates.';
+      }
+      const rows = recent
+        .map((p) => ({ ...p, customer: customerById.get(p.credit_id) }))
+        .filter((p) => p.customer);
+      return { filtered: rows, defaultNote: note };
+    }
+
+    const result = [];
+    for (const p of payments) {
+      const customer = customerById.get(p.credit_id);
+      if (!customer) continue;
+      if (searchDate && p.payment_date !== searchDate) continue;
+      if (!matchesSearchText(p, customer, historyQuery)) continue;
+      result.push({ ...p, customer });
+    }
 
     // When a payment date is selected, list the results alphabetically by
     // customer name (then product, then amount) so names are easy to find.
@@ -161,11 +173,9 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
         );
       });
     }
-    return result;
-  }, [enriched, searchName, searchDate]);
+    return { filtered: result, defaultNote: '' };
+  }, [payments, customerById, historyQuery, searchDate, isDefaultView]);
 
-  const outstandingPayments = filtered.filter((p) => p.customer?.remaining_balance > 0);
-  const paidPayments = filtered.filter((p) => p.customer?.remaining_balance <= 0);
 
   // ── Celebrate settled customers when browsing by date ──
   // Whenever the "Search by Payment Date" field is set (or changed) to a
@@ -195,17 +205,16 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
 
   // Search totals (from daily.php feature)
   const searchTotal = useMemo(() => {
-    if (!searchDate && !searchName) return null;
+    if (!searchDate && !historyQuery) return null;
     const subset = payments.filter((p) => {
       if (searchDate && p.payment_date !== searchDate) return false;
-      if (!searchName) return true;
-      const c = customers.find((c) => c.id === p.credit_id);
-      return matchesSearchText(p, c, searchName);
+      if (!historyQuery) return true;
+      return matchesSearchText(p, customerById.get(p.credit_id), historyQuery);
     });
     const total = subset.reduce((s, p) => s + (p.amount || 0), 0);
     const daysPaid = new Set(subset.map((p) => p.payment_date)).size;
     return { total, daysPaid };
-  }, [payments, customers, searchName, searchDate]);
+  }, [payments, customerById, historyQuery, searchDate]);
 
   // When searching by name in the history tables, let the user know if
   // that customer already has a payment recorded today.
@@ -222,7 +231,6 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
   // Actually perform the payment submission (shared by the normal path
   // and the "add anyway" duplicate-confirmation path).
   const submitPayment = async (creditId, amount, paymentDate) => {
-    setAddLoading(true);
     try {
       const customer = customers.find((c) => c.id === creditId);
       const amt = Number(amount);
@@ -241,32 +249,11 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
         setAlert({ type: 'success', message: 'Payment recorded successfully!' });
       }
 
-      setForm({ credit_id: '', amount: '', payment_date: today() });
-      setCustomerSearch('');
+      return true;
     } catch {
       setAlert({ type: 'error', message: 'Failed to add payment.' });
-    } finally {
-      setAddLoading(false);
+      return false;
     }
-  };
-
-  const handleAdd = async (e) => {
-    e.preventDefault();
-    if (!form.credit_id) return;
-
-    // Duplicate-payment guard: customers already paid today are disabled
-    // in the dropdown so they can't be selected in the first place (only
-    // when the date is today). This is just a safety net in case the
-    // selection slips through some other way (e.g. stale form state).
-    if (isAddingForToday && paidTodayIds.has(form.credit_id)) {
-      setAlert({
-        type: 'error',
-        message: 'This customer is already marked "Paid this session" — pick a different customer or a different date.',
-      });
-      return;
-    }
-
-    await submitPayment(form.credit_id, form.amount, form.payment_date);
   };
 
   const handleUpdatePayment = async (paymentId, creditId, newAmount, newDate, oldAmount) => {
@@ -297,6 +284,101 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
     setSearchDate('');
   };
 
+  const historyTables = useMemo(() => {
+    // `filtered` is already limited to today/yesterday in the default view.
+    const rows = filtered;
+    const note = defaultNote;
+    const outstandingPayments = rows.filter((p) => p.customer?.remaining_balance > 0);
+    const paidPayments = rows.filter((p) => p.customer?.remaining_balance <= 0);
+    const hidden =
+      Math.max(outstandingPayments.length - limit, 0) + Math.max(paidPayments.length - limit, 0);
+
+    return (
+      <>
+        {/* Outstanding Payments Table */}
+        <div className={styles.section}>
+          <h3 className={styles.sectionTitle}>Payment History Outstanding Customers</h3>
+          {note && <p className={styles.totalLabel} style={{ marginBottom: 10 }}>{note}</p>}
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th>Product</th>
+                  <th>Amount</th>
+                  <th>Date</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {outstandingPayments.length === 0 ? (
+                  <tr><td colSpan={5} className={styles.empty}>No payments to show. Search to see other dates.</td></tr>
+                ) : (
+                  outstandingPayments.slice(0, limit).map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        {p.customer?.firstname} {p.customer?.lastname}
+                        {p.customer && paidTodayIds.has(p.customer.id) && (
+                          <span className={styles.paidTag}>✓ Paid this session</span>
+                        )}
+                      </td>
+                      <td>{p.customer?.product_name}</td>
+                      <td className={styles.amt}>{formatCurrency(p.amount)}</td>
+                      <td>{formatDate(p.payment_date)}</td>
+                      <td>
+                        <div className={styles.actions}>
+                          <button className="btn btn-warning btn-sm" onClick={() => setEditTarget(p)}>Edit</button>
+                          <button className="btn btn-danger btn-sm" onClick={() => setDeleteTarget(p)}>Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Fully Paid Payments Table */}
+        {paidPayments.length > 0 && (
+          <div className={styles.section}>
+            <h3 className={`${styles.sectionTitle} ${styles.paidTitle}`}>
+              Payment History  Fully Paid Customers
+            </h3>
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th>Product</th>
+                    <th>Amount</th>
+                    <th>Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paidPayments.slice(0, limit).map((p) => (
+                    <tr key={p.id} className={styles.paidRow}>
+                      <td>{p.customer?.firstname} {p.customer?.lastname}</td>
+                      <td>{p.customer?.product_name}</td>
+                      <td className={styles.amt}>{formatCurrency(p.amount)}</td>
+                      <td>{formatDate(p.payment_date)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {hidden > 0 && (
+          <button type="button" className="btn btn-ghost" onClick={() => setLimit((n) => n + PAGE_SIZE)}>
+            Show more ({hidden} hidden)
+          </button>
+        )}
+      </>
+    );
+  }, [filtered, defaultNote, paidTodayIds, limit]);
+
   return (
     <div className={styles.wrapper}>
       <h2 className={styles.heading}>Payment History</h2>
@@ -307,92 +389,7 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
         <Alert type={alert.type} message={alert.message} onClose={() => setAlert(null)} />
       )}
 
-      {/* Add Payment Form */}
-      <div className={styles.formCard}>
-        <h3 className={styles.formTitle}>Add Payment</h3>
-        <form onSubmit={handleAdd}>
-          <div className={styles.grid}>
-            <div className={styles.group}>
-              <label className="label">Select Customer</label>
-              <input
-                className="input"
-                placeholder="Type to search customer"
-                value={customerSearch}
-                onChange={(e) => setCustomerSearch(e.target.value)}
-                style={{ marginBottom: 8 }}
-              />
-              <select
-                className="input"
-                value={form.credit_id}
-                onChange={(e) => setForm((p) => ({ ...p, credit_id: e.target.value }))}
-                required
-              >
-                <option value="">-- Select --</option>
-                {filteredDropdown.map((c) => {
-                  // Only block selection when adding a payment for TODAY
-                  // and this customer already has one. Picking a past date
-                  // (e.g. recording yesterday's payment) is always allowed,
-                  // even if they're already marked paid for today.
-                  const blockedForThisDate = isAddingForToday && paidTodayIds.has(c.id);
-                  return (
-                    <option
-                      key={c.id}
-                      value={c.id}
-                      disabled={blockedForThisDate}
-                      className={blockedForThisDate ? styles.optionPaidToday : undefined}
-                      style={
-                        blockedForThisDate
-                          ? { color: '#15803d', backgroundColor: '#f0fdf4', fontStyle: 'italic' }
-                          : undefined
-                      }
-                    >
-                      {blockedForThisDate ? '✓ ' : ''}
-                      {c.firstname} {c.lastname}{c.product_name ? ` (${c.product_name})` : ''}
-                      {blockedForThisDate ? ' — Paid this session' : ''}
-                    </option>
-                  );
-                })}
-              </select>
-
-              {isAddingForToday && filteredDropdown.some((c) => paidTodayIds.has(c.id)) && (
-                <p className={styles.duplicateWarning}>
-                  ✓ Customers already <strong>paid this session</strong> are greyed out and can't
-                  be selected here — this avoids duplicate entries for today. To add another
-                  payment for one of them anyway, pick a different date first.
-                </p>
-              )}
-            </div>
-
-            <div className={styles.group}>
-              <label className="label">Payment Amount </label>
-              <input
-                className="input"
-                type="number"
-                min="1"
-                required
-                placeholder="0"
-                value={form.amount}
-                onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
-              />
-            </div>
-
-            <div className={styles.group}>
-              <label className="label">Payment Date</label>
-              <input
-                className="input"
-                type="date"
-                required
-                value={form.payment_date}
-                onChange={(e) => setForm((p) => ({ ...p, payment_date: e.target.value }))}
-              />
-            </div>
-          </div>
-
-          <button type="submit" className="btn btn-success" disabled={addLoading}>
-            {addLoading ? 'Adding' : 'Add Payment'}
-          </button>
-        </form>
-      </div>
+      <AddPaymentForm customers={customers} paidTodayIds={paidTodayIds} onSubmit={submitPayment} />
 
       {/* Search */}
       <div className={styles.searchCard}>
@@ -448,79 +445,7 @@ export default function PaymentHistory({ customers, payments, onAdd, onUpdate, o
         )}
       </div>
 
-      {/* Outstanding Payments Table */}
-      <div className={styles.section}>
-        <h3 className={styles.sectionTitle}>Payment History Outstanding Customers</h3>
-        <div className={styles.tableWrap}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th>Customer</th>
-                <th>Product</th>
-                <th>Amount</th>
-                <th>Date</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {outstandingPayments.length === 0 ? (
-                <tr><td colSpan={5} className={styles.empty}>No payment history yet.</td></tr>
-              ) : (
-                outstandingPayments.map((p) => (
-                  <tr key={p.id}>
-                    <td>
-                      {p.customer?.firstname} {p.customer?.lastname}
-                      {p.customer && paidTodayIds.has(p.customer.id) && (
-                        <span className={styles.paidTag}>✓ Paid this session</span>
-                      )}
-                    </td>
-                    <td>{p.customer?.product_name}</td>
-                    <td className={styles.amt}>{formatCurrency(p.amount)}</td>
-                    <td>{formatDate(p.payment_date)}</td>
-                    <td>
-                      <div className={styles.actions}>
-                        <button className="btn btn-warning btn-sm" onClick={() => setEditTarget(p)}>Edit</button>
-                        <button className="btn btn-danger btn-sm" onClick={() => setDeleteTarget(p)}>Delete</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Fully Paid Payments Table */}
-      {paidPayments.length > 0 && (
-        <div className={styles.section}>
-          <h3 className={`${styles.sectionTitle} ${styles.paidTitle}`}>
-            Payment History  Fully Paid Customers
-          </h3>
-          <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Customer</th>
-                  <th>Product</th>
-                  <th>Amount</th>
-                  <th>Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paidPayments.map((p) => (
-                  <tr key={p.id} className={styles.paidRow}>
-                    <td>{p.customer?.firstname} {p.customer?.lastname}</td>
-                    <td>{p.customer?.product_name}</td>
-                    <td className={styles.amt}>{formatCurrency(p.amount)}</td>
-                    <td>{formatDate(p.payment_date)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {historyTables}
 
       {editTarget && (
         <EditPaymentModal
