@@ -521,3 +521,22 @@
     justify-content: center;
   }
 }
+
+/* ── Payment date ── */
+.dateField { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 14px; font-size: 0.8125rem; font-weight: 600; color: var(--color-text-secondary); }
+.dateInput { padding: 8px 12px; border: 1.5px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-2); color: var(--color-text); font: inherit; }
+
+/* ── Sliding amounts ── */
+.slider { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.slider .groupsRow { flex: 1; min-width: 0; display: grid; grid-template-rows: repeat(5, 44px); grid-auto-flow: column; grid-auto-columns: 190px; gap: 8px 12px; overflow-x: auto; margin: 0; padding: 4px; scroll-snap-type: x mandatory; scroll-padding-inline: 4px; scrollbar-width: none; }
+.slider .groupsRow::-webkit-scrollbar { display: none; }
+.slider .groupsRow > * { scroll-snap-align: start; white-space: nowrap; }
+.slider .groupChipInput { width: 52px; }
+
+/* Phones: swipe instead of arrow buttons, so the menu gets the full width */
+@media (max-width: 600px) {
+  .slider .slideBtn { display: none; }
+  .slider .groupsRow { grid-auto-columns: 172px; }
+}
+.slideBtn { flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid var(--color-border); background: var(--color-surface-2); color: var(--color-text); font-size: 1.25rem; line-height: 1; cursor: pointer; }
+.slideBtn:hover { border-color: var(--color-primary); color: var(--color-primary); }

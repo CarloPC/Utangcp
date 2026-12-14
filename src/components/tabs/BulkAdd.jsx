@@ -1,21 +1,27 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import Alert from '../shared/Alert';
 import ConfettiBurst from '../shared/ConfettiBurst';
-import { formatCurrency, today } from '../../utils/format';
+import { formatCurrency, formatDate, today } from '../../utils/format';
 import styles from './BulkAdd.module.css';
 
 // Preset amounts, colored after the bills. Edit here to change them.
 const PRESET_AMOUNTS = [
-  { amount: '100', color: '#2d68c4' }, // blue
-  { amount: '200', color: '#16a34a' }, // green
-  { amount: '300', color: '#7c3aed' }, // purple
-  { amount: '400', color: '#dc2626' }, // red
-  { amount: '500', color: '#eab308' }, // yellow
+  { amount: '50', color: '#ea580c' },
+  { amount: '100', color: '#2d68c4' },
+  { amount: '200', color: '#16a34a' },
+  { amount: '300', color: '#7c3aed' },
+  { amount: '400', color: '#dc2626' },
+  { amount: '500', color: '#eab308' },
+  { amount: '600', color: '#0891b2' },
+  { amount: '700', color: '#db2777' },
+  { amount: '800', color: '#65a30d' },
+  { amount: '900', color: '#0d9488' },
+  { amount: '1000', color: '#1d4ed8' },
 ];
 const PRESET_COLOR_BY_AMOUNT = Object.fromEntries(PRESET_AMOUNTS.map((p) => [p.amount, p.color]));
 
 // Fallback colors for custom amounts that don't match a preset.
-const CUSTOM_COLORS = ['#0891b2', '#db2777', '#65a30d', '#ea580c', '#0d9488', '#6b7280'];
+const CUSTOM_COLORS = ['#6366f1', '#a16207', '#be123c', '#6b7280'];
 
 let groupIdCounter = 1;
 const makeGroupId = () => `g-${groupIdCounter++}-${Date.now().toString(36)}`;
@@ -33,16 +39,20 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
   const [loading, setLoading] = useState(false);
   const [alert, setAlert] = useState(null);
   const [showConfetti, setShowConfetti] = useState(false);
+  // Date recorded on every payment in this bulk add.
+  const [paymentDate, setPaymentDate] = useState(() => today());
+  const sliderRef = useRef(null);
 
-  // Customers who already have a payment dated today — derived directly
-  // from the live (realtime) payments list, so it's always accurate even
-  // if a payment was added/edited/deleted from the Payment History tab.
-  const paidTodayIds = useMemo(() => {
-    const todayStr = today();
-    return new Set(
-      payments.filter((p) => p.payment_date === todayStr).map((p) => p.credit_id)
-    );
-  }, [payments]);
+  const slide = (direction) => {
+    const el = sliderRef.current;
+    el?.scrollBy({ left: direction * el.clientWidth * 0.8, behavior: 'smooth' });
+  };
+
+  // Customers who already have a payment on the selected date (helps avoid double entry).
+  const paidOnDateIds = useMemo(
+    () => new Set(payments.filter((p) => p.payment_date === paymentDate).map((p) => p.credit_id)),
+    [payments, paymentDate]
+  );
 
   const activeGroup = groups.find((g) => g.id === activeGroupId) || groups[0];
 
@@ -114,8 +124,9 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
 
   const addGroup = () => {
     const id = makeGroupId();
-    setGroups((gs) => [...gs, { id, amount: '' }]);
+    setGroups((gs) => [{ id, amount: '' }, ...gs]);
     setActiveGroupId(id);
+    sliderRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
   };
 
   const removeGroup = (id) => {
@@ -158,6 +169,11 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
       return;
     }
 
+    if (!paymentDate || paymentDate > today()) {
+      setAlert({ type: 'error', message: 'Please choose a payment date that is today or earlier.' });
+      return;
+    }
+
     setLoading(true);
     try {
       let allIds = [];
@@ -175,7 +191,7 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
           if (currentBalance > 0 && amt >= currentBalance) anyPayoff = true;
         });
         // eslint-disable-next-line no-await-in-loop
-        await onBulkAdd(ids, amt);
+        await onBulkAdd(ids, amt, paymentDate);
         allIds = allIds.concat(ids);
       }
 
@@ -185,8 +201,8 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
       setAlert({
         type: 'success',
         message: anyPayoff
-          ? `🎉 Payment added to ${allIds.length} customer${allIds.length > 1 ? 's' : ''} — at least one is now fully paid off! (${summary})`
-          : `Payment added to ${allIds.length} customer${allIds.length > 1 ? 's' : ''} successfully! (${summary})`,
+          ? `🎉 Payment added to ${allIds.length} customer${allIds.length > 1 ? 's' : ''} — at least one is now fully paid off! (${summary}), dated ${formatDate(paymentDate)}`
+          : `Payment added to ${allIds.length} customer${allIds.length > 1 ? 's' : ''} successfully! (${summary}), dated ${formatDate(paymentDate)}`,
       });
       if (anyPayoff) setShowConfetti(true);
       setAssignments({});
@@ -211,7 +227,24 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
       <div className={styles.formCard}>
         <h3 className={styles.formTitle}>Payment Settings</h3>
 
-        <div className={styles.groupsRow}>
+        <label className={styles.dateField}>
+          Payment date
+          <input
+            type="date"
+            className={styles.dateInput}
+            value={paymentDate}
+            max={today()}
+            disabled={loading}
+            onChange={(e) => setPaymentDate(e.target.value)}
+          />
+        </label>
+
+        <div className={styles.slider}>
+          <button type="button" className={styles.slideBtn} onClick={() => slide(-1)} aria-label="Slide amounts left">‹</button>
+          <div className={styles.groupsRow} ref={sliderRef}>
+          <button type="button" className={styles.addGroupBtn} onClick={addGroup}>
+            + Add Custom Amount
+          </button>
           {groups.map((g) => {
             const count = idsForGroup(g.id).length;
             const isActive = g.id === activeGroupId;
@@ -229,6 +262,7 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
                   min="1"
                   className={styles.groupChipInput}
                   placeholder="Amount"
+                  autoFocus={g.amount === ''}
                   value={g.amount}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => updateGroupAmount(g.id, e.target.value)}
@@ -252,13 +286,12 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
               </div>
             );
           })}
-          <button type="button" className={styles.addGroupBtn} onClick={addGroup}>
-            + Add Custom Amount
-          </button>
+          </div>
+          <button type="button" className={styles.slideBtn} onClick={() => slide(1)} aria-label="Slide amounts right">›</button>
         </div>
 
         <p className={styles.groupHint}>
-          Tap an amount above to make it active, then tap customers below to add them to it — mix
+          Swipe or use the arrows to see more amounts. Tap one to make it active, then tap customers below to add them to it — mix
           as many custom amounts as you need.
         </p>
 
@@ -326,7 +359,7 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
                 const assignedOtherGroup = assignedGroupId && !isChecked
                   ? groups.find((g) => g.id === assignedGroupId)
                   : null;
-                const isPaid = paidTodayIds.has(c.id);
+                const isPaid = paidOnDateIds.has(c.id);
                 return (
                   <li
                     key={c.id}
@@ -367,7 +400,7 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
                         </span>
                       )}
                       {isPaid && (
-                        <span className={styles.paidTag}>✓ Paid this session</span>
+                        <span className={styles.paidTag}>✓ Paid on {formatDate(paymentDate)}</span>
                       )}
                     </div>
                     <div className={styles.balanceWrap}>
@@ -404,7 +437,7 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
           onClick={handleSubmit}
           disabled={loading || totalSelectedCount === 0}
         >
-          {loading ? 'Adding Payments…' : `Add Payment to ${totalSelectedCount > 0 ? totalSelectedCount : ''} Selected`}
+          {loading ? 'Adding Payments…' : `Add Payment to ${totalSelectedCount > 0 ? totalSelectedCount : ''} Selected · ${formatDate(paymentDate)}`}
         </button>
       </div>
     </div>
