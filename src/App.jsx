@@ -224,6 +224,7 @@ export default function App() {
             )}
             {activeTab === 'bulk' && (
               <BulkAdd
+                userId={user?.uid}
                 customers={customers}
                 payments={payments}
                 onBulkAdd={async (ids, amount) => {

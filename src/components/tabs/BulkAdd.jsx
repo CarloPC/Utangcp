@@ -1,4 +1,5 @@
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
+import { useBulkAmounts } from '../../hooks/useBulkAmounts';
 import Alert from '../shared/Alert';
 import ConfettiBurst from '../shared/ConfettiBurst';
 import { formatCurrency, formatDate, today } from '../../utils/format';
@@ -26,7 +27,7 @@ const CUSTOM_COLORS = ['#6366f1', '#a16207', '#be123c', '#6b7280'];
 let groupIdCounter = 1;
 const makeGroupId = () => `g-${groupIdCounter++}-${Date.now().toString(36)}`;
 
-export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
+export default function BulkAdd({ customers = [], payments = [], onBulkAdd, userId }) {
   // Each group is its own custom amount "bucket": { id, amount }.
   const [groups, setGroups] = useState(() =>
     PRESET_AMOUNTS.map((p) => ({ id: makeGroupId(), amount: p.amount }))
@@ -122,9 +123,34 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
     });
   };
 
+  const { amounts: savedAmounts, saveAmounts } = useBulkAmounts(userId);
+
+  // Put saved custom amounts into the menu once they load.
+  useEffect(() => {
+    if (!savedAmounts) return;
+    setGroups((gs) => {
+      const have = new Set(gs.filter((g) => g.custom).map((g) => String(Number(g.amount))));
+      const missing = savedAmounts
+        .filter((amount) => !have.has(amount))
+        .map((amount) => ({ id: makeGroupId(), amount, custom: true }));
+      return missing.length ? [...missing, ...gs] : gs;
+    });
+  }, [savedAmounts]);
+
+  const saveCustomAmounts = (list) => {
+    if (!savedAmounts) return; // don't overwrite before loading
+    const next = list
+      .filter((g) => g.custom && Number(g.amount) > 0)
+      .map((g) => String(Number(g.amount)))
+      .filter((amount) => !PRESET_COLOR_BY_AMOUNT[amount]);
+    saveAmounts([...new Set(next)]).catch(() =>
+      setAlert({ type: 'error', message: 'Could not save your custom amount.' })
+    );
+  };
+
   const addGroup = () => {
     const id = makeGroupId();
-    setGroups((gs) => [{ id, amount: '' }, ...gs]);
+    setGroups((gs) => [{ id, amount: '', custom: true }, ...gs]);
     setActiveGroupId(id);
     sliderRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
   };
@@ -133,6 +159,7 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
     if (groups.length <= 1) return;
     const remaining = groups.filter((g) => g.id !== id);
     setGroups(remaining);
+    saveCustomAmounts(remaining);
     setAssignments((prev) => {
       const next = { ...prev };
       Object.keys(next).forEach((cid) => {
@@ -266,6 +293,8 @@ export default function BulkAdd({ customers = [], payments = [], onBulkAdd }) {
                   value={g.amount}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => updateGroupAmount(g.id, e.target.value)}
+                  onBlur={() => saveCustomAmounts(groups)}
+                  onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                 />
                 <span className={styles.groupChipCount}>
                   {count} {count === 1 ? 'person' : 'people'}
