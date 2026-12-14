@@ -3,6 +3,7 @@ import {
   collection,
   deleteField,
   doc,
+  getDocsFromServer,
   increment,
   limitToLast,
   onSnapshot,
@@ -14,7 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { compressImage, extFor, randomName, uploadPublicFile, validateImageFile } from '../utils/gcash';
+import { compressImage, extFor, randomName, removeStoredFile, uploadPublicFile, validateImageFile } from '../utils/gcash';
 
 /*  Data model
     chats/{creditId}                      one conversation per customer account
@@ -317,6 +318,38 @@ export function useChatUnread(creditId, role = 'customer') {
     );
   }, [creditId, role]);
   return unread;
+}
+
+/**
+ * Owner-side: permanently delete a whole conversation from Firestore.
+ * Deleting chats/{creditId} does NOT delete its `messages` subcollection, so the
+ * messages go first. The thread must be last: the rules read it to check ownership.
+ */
+export async function deleteChat(creditId) {
+  const messagesRef = collection(db, CHATS, creditId, 'messages');
+  const folder = `receipts/chat/${creditId}/`;
+  const photoPaths = [];
+
+  // Read from the server (not the cache) so nothing is missed; this also fails fast when offline.
+  let snap = await getDocsFromServer(messagesRef);
+  while (!snap.empty) {
+    const chunk = snap.docs.slice(0, 400); // a batch holds at most 500 writes
+    const batch = writeBatch(db);
+    chunk.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    chunk.forEach((d) => {
+      const path = d.data().imagePath;
+      // imagePath is customer-supplied, so only remove files in this chat's own folder
+      if (typeof path === 'string' && path.startsWith(folder)) photoPaths.push(path);
+    });
+    snap = await getDocsFromServer(messagesRef);
+  }
+
+  const last = writeBatch(db);
+  last.delete(doc(db, CHATS, creditId));
+  await last.commit();
+
+  photoPaths.forEach(removeStoredFile);
 }
 
 /** Owner-side: every conversation, newest first, plus the total unread count. */

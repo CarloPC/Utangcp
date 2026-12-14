@@ -35,6 +35,7 @@ export default function ChatWindow({
   photoUrl, // the OTHER person's picture (owner sees the customer, customer sees the owner) — also used for the "Seen" avatar
   onClose,
   closeLabel = 'Close',
+  onDelete, // owner only: ask to delete this conversation
 }) {
   const { messages, loading, send, react, setTyping, otherTyping, editMessage, unsendMessage } = useChat({
     creditId,
@@ -229,6 +230,17 @@ export default function ChatWindow({
           <strong>{title}</strong>
           {otherTyping ? <span className={styles.headTyping}>typing…</span> : subtitle && <span>{subtitle}</span>}
         </div>
+        {onDelete && (
+          <button
+            type="button"
+            className={`${styles.headBtn} ${styles.headDelete}`}
+            onClick={onDelete}
+            aria-label="Delete conversation"
+            title="Delete conversation"
+          >
+            🗑️
+          </button>
+        )}
       </div>
 
       {/* ── Messages ── (data-no-ptr: scrolling up here must not trigger pull-to-refresh) */}

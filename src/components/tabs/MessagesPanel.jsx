@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ChatWindow from '../shared/ChatWindow';
 import Avatar from '../shared/Avatar';
+import ConfirmModal from '../shared/ConfirmModal';
+import { deleteChat } from '../../hooks/useChat';
 import styles from './MessagesPanel.module.css';
 
 function relTime(ts) {
@@ -23,6 +25,30 @@ function relTime(ts) {
 export default function MessagesPanel({ threads, customers, onClose }) {
   const [selectedId, setSelectedId] = useState(null);
   const [q, setQ] = useState('');
+  const [toDelete, setToDelete] = useState(null); // { id, name }
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const cancelDelete = () => {
+    if (deleting) return;
+    setToDelete(null);
+    setDeleteError('');
+  };
+
+  const confirmDelete = async () => {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await deleteChat(toDelete.id);
+      setSelectedId(null);
+      setToDelete(null);
+    } catch (err) {
+      console.error('[chat] delete failed:', err?.code, err?.message);
+      setDeleteError('Could not delete. Check your connection and try again.');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const photoById = useMemo(() => {
     const m = new Map();
@@ -41,7 +67,12 @@ export default function MessagesPanel({ threads, customers, onClose }) {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
-      if (selectedId) setSelectedId(null);
+      if (toDelete) {
+        if (!deleting) {
+          setToDelete(null);
+          setDeleteError('');
+        }
+      } else if (selectedId) setSelectedId(null);
       else onClose();
     };
     window.addEventListener('keydown', onKey);
@@ -51,7 +82,7 @@ export default function MessagesPanel({ threads, customers, onClose }) {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [onClose, selectedId]);
+  }, [onClose, selectedId, toDelete, deleting]);
 
   return createPortal(
     <div className={styles.backdrop}>
@@ -124,6 +155,7 @@ export default function MessagesPanel({ threads, customers, onClose }) {
               photoUrl={photoById.get(selected.id)}
               onClose={() => setSelectedId(null)}
               closeLabel="Back to conversations"
+              onDelete={() => setToDelete({ id: selected.id, name: selected.customerName || 'Customer' })}
             />
           ) : (
             <div className={styles.placeholder}>
@@ -133,6 +165,19 @@ export default function MessagesPanel({ threads, customers, onClose }) {
           )}
         </section>
       </div>
+
+      {toDelete && (
+        <ConfirmModal
+          title="Delete conversation?"
+          message={
+            deleteError ||
+            `This permanently deletes your chat with ${toDelete.name}, including photos and edit history, for both of you. This can't be undone.`
+          }
+          onConfirm={confirmDelete}
+          onCancel={cancelDelete}
+          loading={deleting}
+        />
+      )}
     </div>,
     document.body
   );

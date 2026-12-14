@@ -3,10 +3,10 @@ import { useAuth } from '../../hooks/useAuth';
 import styles from './AuthPage.module.css';
 
 export default function AuthPage() {
-  const { login, resetPassword } = useAuth();
-  // 'login' | 'forgot' (public sign-up is closed)
+  const { login, signup, resetPassword } = useAuth();
+  // 'login' | 'signup' | 'forgot'
   const [mode, setMode] = useState('login');
-  const [form, setForm] = useState({ email: '', password: '' });
+  const [form, setForm] = useState({ email: '', password: '', confirm: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [resetSent, setResetSent] = useState(false);
@@ -38,14 +38,22 @@ export default function AuthPage() {
       return;
     }
 
-    if (!form.email || !form.password) {
-      setError('Please enter your email and password.');
+    if (mode === 'signup' && form.password !== form.confirm) {
+      setError('Passwords do not match.');
+      return;
+    }
+    if (form.password.length < 6) {
+      setError('Password must be at least 6 characters.');
       return;
     }
 
     setLoading(true);
     try {
-      await login(form.email, form.password);
+      if (mode === 'login') {
+        await login(form.email, form.password);
+      } else {
+        await signup(form.email, form.password);
+      }
     } catch (err) {
       console.error('Auth error code:', err.code, err.message);
       const msg = firebaseErrorMessage(err.code);
@@ -55,21 +63,31 @@ export default function AuthPage() {
     }
   };
 
+  const toggleMode = () => {
+    setMode((m) => (m === 'login' ? 'signup' : 'login'));
+    setError('');
+    setResetSent(false);
+    setForm({ email: '', password: '', confirm: '' });
+  };
+
   const goToForgot = () => {
     setMode('forgot');
     setError('');
     setResetSent(false);
-    setForm((prev) => ({ ...prev, password: '' }));
+    setForm((prev) => ({ ...prev, password: '', confirm: '' }));
   };
 
   const backToLogin = () => {
     setMode('login');
     setError('');
     setResetSent(false);
-    setForm((prev) => ({ ...prev, password: '' }));
+    setForm((prev) => ({ ...prev, password: '', confirm: '' }));
   };
 
-  const titleText = mode === 'login' ? 'Sign in to continue' : 'Reset your password';
+  const titleText =
+    mode === 'login' ? 'Sign in to continue'
+    : mode === 'signup' ? 'Create your account'
+    : 'Reset your password';
 
   return (
     <div className={styles.page}>
@@ -138,9 +156,9 @@ export default function AuthPage() {
                   id="password"
                   name="password"
                   type="password"
-                  autoComplete="current-password"
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   required
-                  placeholder="Your password"
+                  placeholder="Min. 6 characters"
                   value={form.password}
                   onChange={handleChange}
                 />
@@ -159,6 +177,23 @@ export default function AuthPage() {
               </p>
             )}
 
+            {mode === 'signup' && (
+              <div className={styles.formGroup}>
+                <label className="label" htmlFor="confirm">Confirm Password</label>
+                <input
+                  className="input"
+                  id="confirm"
+                  name="confirm"
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  placeholder="Re-enter password"
+                  value={form.confirm}
+                  onChange={handleChange}
+                />
+              </div>
+            )}
+
             <button
               type="submit"
               className={`btn btn-primary ${styles.submitBtn}`}
@@ -167,16 +202,28 @@ export default function AuthPage() {
               {loading
                 ? 'Please wait…'
                 : mode === 'login' ? 'Login'
+                : mode === 'signup' ? 'Create Account'
                 : 'Send Reset Link'}
             </button>
           </form>
         )}
 
-        {mode === 'forgot' && !resetSent && (
+        {!resetSent && (
           <p className={styles.toggle}>
-            <button className={styles.toggleBtn} onClick={backToLogin} type="button">
-              Back to Login
-            </button>
+            {mode === 'forgot' ? (
+              <button className={styles.toggleBtn} onClick={backToLogin} type="button">
+                Back to Login
+              </button>
+            ) : (
+              <>
+                {mode === 'login'
+                  ? "Don't have an account? "
+                  : 'Already have an account? '}
+                <button className={styles.toggleBtn} onClick={toggleMode} type="button">
+                  {mode === 'login' ? 'Sign Up' : 'Login'}
+                </button>
+              </>
+            )}
           </p>
         )}
       </div>
@@ -189,11 +236,13 @@ function firebaseErrorMessage(code) {
     'auth/user-not-found': 'No account found with this email.',
     'auth/wrong-password': 'Incorrect password. Please try again.',
     'auth/invalid-credential': 'Invalid email or password.',
+    'auth/email-already-in-use': 'This email is already registered.',
     'auth/invalid-email': 'Please enter a valid email address.',
     'auth/too-many-requests': 'Too many attempts. Please try again later.',
     'auth/network-request-failed': 'Network error. Check your connection.',
     'auth/operation-not-allowed':
       'Email/Password sign-in is not enabled. Please enable it in Firebase Console → Authentication → Sign-in method.',
+    'auth/weak-password': 'Password is too weak. Use at least 6 characters.',
     'auth/missing-password': 'Please enter a password.',
     'auth/missing-email': 'Please enter an email address.',
     'auth/internal-error': 'An internal error occurred. Please try again.',

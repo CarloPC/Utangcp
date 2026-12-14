@@ -29,6 +29,7 @@
   cursor: pointer;
 }
 .headBtn:hover { background: rgba(255, 255, 255, 0.3); }
+.headDelete { margin-left: auto; }
 .headAvatar,
 .headAvatarFallback {
   flex: none;
