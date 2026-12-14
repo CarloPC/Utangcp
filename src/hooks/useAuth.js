@@ -10,7 +10,7 @@ import { auth } from '../firebase';
 // Where Firebase's hosted "your password has been reset" page sends the
 // user after they finish resetting it. Must be an Authorized Domain in
 // Firebase Console -> Authentication -> Settings -> Authorized domains.
-const RESET_CONTINUE_URL = 'https://utangcp.free.nf';
+const RESET_CONTINUE_URL = 'https://utangcp.vercel.app';
 
 export function useAuth() {
   // undefined = still loading, null = not logged in, object = logged in
