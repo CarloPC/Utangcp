@@ -49,7 +49,9 @@ export default function CustomerPassbookModal({
   const [query, setQuery] = useState('');
   const [newestFirst, setNewestFirst] = useState(true);
   const [chatOpen, setChatOpen] = useState(false);
-  const chatUnread = useChatUnread(passbook?.creditId);
+  // Messaging is only for individual links; bulk (group) links never see the store's chat.
+  const chatEnabled = Boolean(shareId);
+  const chatUnread = useChatUnread(chatEnabled ? passbook?.creditId : undefined);
 
   const status = useMemo(() => (passbook ? getPassbookStatus(passbook) : null), [passbook]);
   const ledger = useMemo(() => (passbook ? buildLedger(passbook) : []), [passbook]);
@@ -127,7 +129,7 @@ export default function CustomerPassbookModal({
                   {isDark ? '☀️' : '🌙'}
                 </button>
               )}
-              {(shareId || groupId) && passbook.ownerId && passbook.creditId && (
+              {chatEnabled && passbook.ownerId && passbook.creditId && (
                 <button
                   type="button"
                   className={styles.chatBtn}
@@ -285,7 +287,7 @@ export default function CustomerPassbookModal({
         </footer>
       </div>
 
-      {chatOpen && <PassbookChat passbook={passbook} shareId={shareId} groupId={groupId} onClose={() => setChatOpen(false)} />}
+      {chatEnabled && chatOpen && <PassbookChat passbook={passbook} shareId={shareId} onClose={() => setChatOpen(false)} />}
     </div>
   );
 }
